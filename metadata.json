@@ -1,0 +1,6 @@
+{
+  "name": "AD NUTRITION HUB",
+  "description": "AD NUTRITION HUB — India's trusted online nutrition and supplement store based in Israna, Haryana. Shop authentic Whey Protein, Mass Gainer, Pre Workout, Creatine, Himalayan Shilajit, Multivitamins, and Wellness essentials with fast India-wide delivery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
