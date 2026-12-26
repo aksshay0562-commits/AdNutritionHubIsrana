@@ -4,8 +4,10 @@ import {
   Building2,
   CheckCircle2,
   CreditCard,
+  ExternalLink,
   Lock,
   MessageCircle,
+  ShieldCheck,
   Smartphone,
 } from 'lucide-react';
 import { SafeImage } from '../components/SafeImage';
@@ -15,6 +17,12 @@ import {
   createCustomerOrder,
   updateUserProfileFields,
 } from '../services/firestoreService';
+import {
+  buildUpiDeepLink,
+  fetchPaymentGatewayConfig,
+  launchRazorpayCheckout,
+  PaymentGatewayConfig,
+} from '../services/paymentService';
 import { Order, PaymentMethod } from '../types';
 import {
   buildWhatsAppUrl,
@@ -27,6 +35,8 @@ export function CheckoutPage() {
     cart,
     cartSubtotal,
     cartSavings,
+    appliedCoupon,
+    couponDiscount,
     deliveryFee,
     orderTotal,
     storeSettings,
@@ -49,10 +59,16 @@ export function CheckoutPage() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
   const [upiRef, setUpiRef] = useState('');
   const [selectedBank, setSelectedBank] = useState('State Bank of India (SBI)');
-  const [cardLast4, setCardLast4] = useState('');
+  const [cardLabel, setCardLabel] = useState('');
+  const [gatewayConfig, setGatewayConfig] = useState<PaymentGatewayConfig | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
+  const [confirmedPaymentRef, setConfirmedPaymentRef] = useState('');
+
+  useEffect(() => {
+    fetchPaymentGatewayConfig().then(setGatewayConfig);
+  }, []);
 
   useEffect(() => {
     if (profile) {
@@ -69,7 +85,15 @@ export function CheckoutPage() {
     }
   }, [profile, user]);
 
+  const previewOrderRef = `ADH${new Date().getFullYear()}`;
+  const upiDeepLink = buildUpiDeepLink({
+    upiId: storeSettings.upiId,
+    amount: orderTotal,
+    orderRef: previewOrderRef,
+  });
+
   if (confirmedOrder) {
+    const waRefNote = confirmedPaymentRef ? ` Payment Ref: ${confirmedPaymentRef}.` : '';
     return (
       <main className="max-w-2xl mx-auto px-4 py-12">
         <div className="bg-white border border-stone-200 rounded-3xl p-6 sm:p-10 space-y-6">
@@ -102,6 +126,14 @@ export function CheckoutPage() {
                 {confirmedOrder.paymentMethod} ({confirmedOrder.paymentStatus})
               </span>
             </div>
+            {confirmedPaymentRef && (
+              <div className="flex justify-between">
+                <span className="text-stone-500">Payment Reference</span>
+                <span className="font-mono text-xs font-semibold text-[#0E0E10]">
+                  {confirmedPaymentRef}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-stone-500">Deliver To</span>
               <span className="font-medium text-right text-[#0E0E10] max-w-[65%]">
@@ -115,6 +147,17 @@ export function CheckoutPage() {
             </div>
           </div>
 
+          {confirmedOrder.paymentMethod !== 'COD' && confirmedOrder.paymentStatus === 'Pending' && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-900 space-y-2">
+              <p className="font-semibold">
+                Payment Verification Pending
+              </p>
+              <p>
+                Your order is reserved! Complete payment to <strong>{storeSettings.upiId}</strong> (or tap Confirm on WhatsApp below to share your payment screenshot / UTR) so our Israna team can mark it paid and dispatch immediately.
+              </p>
+            </div>
+          )}
+
           <div className="flex flex-col sm:flex-row gap-3 pt-2">
             <button
               type="button"
@@ -125,7 +168,7 @@ export function CheckoutPage() {
             </button>
             <a
               href={buildWhatsAppUrl(
-                `Hello AD NUTRITION HUB! I just placed Order #${confirmedOrder.orderNumber} for ${formatINR(confirmedOrder.totalAmount)} (${confirmedOrder.paymentMethod}). Name: ${confirmedOrder.customerName}, City: ${confirmedOrder.city}.`,
+                `Hello AD NUTRITION HUB! I just placed Order #${confirmedOrder.orderNumber} for ${formatINR(confirmedOrder.totalAmount)} (${confirmedOrder.paymentMethod} - ${confirmedOrder.paymentStatus}).${waRefNote} Name: ${confirmedOrder.customerName}, City: ${confirmedOrder.city}.`,
               )}
               target="_blank"
               rel="noopener noreferrer"
@@ -194,6 +237,43 @@ export function CheckoutPage() {
     setSubmitting(true);
     try {
       const orderNumber = generateOrderNumber();
+      let paymentStatus: 'Pending' | 'Paid' = 'Pending';
+      let paymentRef = '';
+
+      // Live Razorpay flow for prepaid methods when server keys are configured
+      if (paymentMethod !== 'COD' && gatewayConfig?.razorpayConfigured) {
+        const rzpResult = await launchRazorpayCheckout({
+          amountInr: orderTotal,
+          receipt: orderNumber,
+          customerName: customerName.trim(),
+          customerEmail: (customerEmail || currentUser.email || '').trim(),
+          customerPhone: customerPhone.trim(),
+          description: `Order #${orderNumber} · AD NUTRITION HUB`,
+        });
+
+        if (!rzpResult.verified) {
+          setErrorMsg(
+            rzpResult.cancelled
+              ? 'Payment window closed. Your cart is saved — try again or choose COD / direct UPI.'
+              : rzpResult.error || 'Payment could not be verified.',
+          );
+          setSubmitting(false);
+          return;
+        }
+        paymentStatus = 'Paid';
+        paymentRef = rzpResult.paymentId || rzpResult.orderId || '';
+      } else {
+        // Safe manual mode: never mark unpaid orders as Paid on client
+        paymentStatus = 'Pending';
+        if (paymentMethod === 'UPI' && upiRef.trim()) {
+          paymentRef = `UPI:${upiRef.trim()}`;
+        } else if (paymentMethod === 'NetBanking') {
+          paymentRef = `Bank:${selectedBank}`;
+        } else if (paymentMethod === 'Card' && cardLabel.trim()) {
+          paymentRef = `Cardholder:${cardLabel.trim()}`;
+        }
+      }
+
       const created = await createCustomerOrder({
         orderNumber,
         userId: currentUser.uid,
@@ -218,7 +298,7 @@ export function CheckoutPage() {
         deliveryFee,
         totalAmount: orderTotal,
         paymentMethod,
-        paymentStatus: paymentMethod === 'COD' ? 'Pending' : 'Paid',
+        paymentStatus,
         status: 'Placed',
         trackingNumber: '',
       });
@@ -239,6 +319,7 @@ export function CheckoutPage() {
       }
 
       clearCart();
+      setConfirmedPaymentRef(paymentRef);
       setConfirmedOrder(created);
       showToast(`Order #${orderNumber} placed successfully!`);
     } catch (err) {
@@ -259,14 +340,18 @@ export function CheckoutPage() {
     {
       id: 'UPI',
       title: 'UPI (PhonePe, GPay, Paytm, BHIM)',
-      subtitle: `Pay directly to ${storeSettings.upiId}`,
+      subtitle: gatewayConfig?.razorpayConfigured
+        ? 'Instant verified payment via Razorpay'
+        : `Pay directly to ${storeSettings.upiId}`,
       icon: Smartphone,
       enabled: true,
     },
     {
       id: 'Card',
       title: 'Credit / Debit Card',
-      subtitle: 'Visa, Mastercard, RuPay accepted',
+      subtitle: gatewayConfig?.razorpayConfigured
+        ? 'Visa, Mastercard, RuPay via Razorpay'
+        : 'Saved as pending until gateway verification',
       icon: CreditCard,
       enabled: true,
     },
@@ -290,7 +375,7 @@ export function CheckoutPage() {
 
   return (
     <main className="max-w-[1380px] mx-auto px-4 lg:px-6 pt-6 space-y-6">
-      <div className="border-b border-stone-200 pb-4 flex items-center justify-between">
+      <div className="border-b border-stone-200 pb-4 flex items-center justify-between gap-4">
         <div>
           <h1 className="font-display font-bold text-2xl sm:text-3xl text-[#0E0E10]">
             Secure Checkout
@@ -299,7 +384,7 @@ export function CheckoutPage() {
             Fast dispatch from AD NUTRITION HUB · Israna, Haryana
           </p>
         </div>
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 shrink-0">
           <Lock className="w-4 h-4" />
           Encrypted Order
         </span>
@@ -425,9 +510,21 @@ export function CheckoutPage() {
 
           {/* Step 2: Payment Method */}
           <section className="bg-white border border-stone-200 rounded-3xl p-6 space-y-4">
-            <h2 className="font-display font-bold text-lg text-[#0E0E10]">
-              02. Payment Method
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display font-bold text-lg text-[#0E0E10]">
+                02. Payment Method
+              </h2>
+              {gatewayConfig?.razorpayConfigured ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Razorpay Live Gateway
+                </span>
+              ) : (
+                <span className="text-[11px] font-medium text-stone-500 bg-stone-100 px-2.5 py-1 rounded-full">
+                  Direct UPI / COD Mode
+                </span>
+              )}
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {paymentOptions.map((opt) => {
@@ -459,17 +556,26 @@ export function CheckoutPage() {
               })}
             </div>
 
-            {/* Method-specific details */}
-            {paymentMethod === 'UPI' && (
-              <div className="bg-stone-50 border border-stone-200 rounded-2xl p-4 space-y-2.5 text-sm">
-                <p className="font-semibold text-[#0E0E10]">
-                  Store UPI ID:{' '}
-                  <span className="font-mono text-[#9A6F00]">
-                    {storeSettings.upiId}
-                  </span>
-                </p>
+            {/* Method-specific details when using direct mode */}
+            {paymentMethod === 'UPI' && !gatewayConfig?.razorpayConfigured && (
+              <div className="bg-stone-50 border border-stone-200 rounded-2xl p-4 space-y-3 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-semibold text-[#0E0E10]">
+                    Store UPI ID:{' '}
+                    <span className="font-mono text-[#9A6F00]">
+                      {storeSettings.upiId}
+                    </span>
+                  </p>
+                  <a
+                    href={upiDeepLink}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-full bg-[#0E0E10] text-[#F5B700] hover:bg-stone-800"
+                  >
+                    <span>Open UPI App · {formatINR(orderTotal)}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
                 <p className="text-xs text-stone-600">
-                  Complete UPI payment of <strong>{formatINR(orderTotal)}</strong> via GPay, PhonePe, or Paytm and optionally enter your 12-digit UTR / UPI ID below (or pay via live gateway once Razorpay/Cashfree keys are connected).
+                  Pay <strong>{formatINR(orderTotal)}</strong> using GPay, PhonePe, Paytm, or BHIM and enter your 12-digit UTR below. Orders remain <strong>Pending</strong> until our Israna desk confirms payment receipt.
                 </p>
                 <input
                   type="text"
@@ -481,25 +587,25 @@ export function CheckoutPage() {
               </div>
             )}
 
-            {paymentMethod === 'Card' && (
+            {paymentMethod === 'Card' && !gatewayConfig?.razorpayConfigured && (
               <div className="bg-stone-50 border border-stone-200 rounded-2xl p-4 space-y-2.5 text-sm">
                 <p className="text-xs text-stone-600">
-                  Card checkout is ready for Razorpay / Cashfree Indian PG integration. For test order placement, enter your card holder label below (never enter real CVV before activating your payment gateway keys).
+                  Online card checkout automatically opens the Razorpay secure modal once live gateway keys are added to your backend <code>.env</code>. Never enter card numbers or CVV here — place your order as Pending and complete payment via our verified payment link or Razorpay.
                 </p>
                 <input
                   type="text"
-                  value={cardLast4}
-                  onChange={(e) => setCardLast4(e.target.value)}
-                  placeholder="Cardholder Name (e.g., Akshay Malik)"
+                  value={cardLabel}
+                  onChange={(e) => setCardLabel(e.target.value)}
+                  placeholder="Cardholder Name (optional)"
                   className="w-full h-10 px-3.5 rounded-xl border border-stone-300 bg-white text-sm"
                 />
               </div>
             )}
 
-            {paymentMethod === 'NetBanking' && (
+            {paymentMethod === 'NetBanking' && !gatewayConfig?.razorpayConfigured && (
               <div className="bg-stone-50 border border-stone-200 rounded-2xl p-4 space-y-2 text-sm">
                 <label className="block text-xs font-semibold text-stone-600">
-                  Select Your Bank
+                  Preferred Bank
                 </label>
                 <select
                   value={selectedBank}
@@ -558,8 +664,14 @@ export function CheckoutPage() {
               <span>Subtotal</span>
               <span>{formatINR(cartSubtotal)}</span>
             </div>
+            {couponDiscount > 0 && appliedCoupon && (
+              <div className="flex justify-between text-emerald-700 font-semibold">
+                <span>Coupon ({appliedCoupon})</span>
+                <span>− {formatINR(couponDiscount)}</span>
+              </div>
+            )}
             <div className="flex justify-between text-emerald-700 font-medium">
-              <span>You Save</span>
+              <span>Total Savings</span>
               <span>− {formatINR(cartSavings)}</span>
             </div>
             <div className="flex justify-between text-stone-600">
@@ -584,10 +696,12 @@ export function CheckoutPage() {
             className="w-full h-12 rounded-full bg-[#F5B700] hover:bg-[#E0A700] disabled:opacity-60 text-[#0E0E10] font-bold text-sm transition-colors cursor-pointer"
           >
             {submitting
-              ? 'Placing Your Order...'
-              : user
-                ? `Place Order · ${formatINR(orderTotal)}`
-                : `Sign In & Place Order · ${formatINR(orderTotal)}`}
+              ? 'Processing Order...'
+              : paymentMethod !== 'COD' && gatewayConfig?.razorpayConfigured
+                ? `Pay Securely · ${formatINR(orderTotal)}`
+                : user
+                  ? `Place Order · ${formatINR(orderTotal)}`
+                  : `Sign In & Place Order · ${formatINR(orderTotal)}`}
           </button>
 
           <p className="text-[11px] text-stone-500 text-center">

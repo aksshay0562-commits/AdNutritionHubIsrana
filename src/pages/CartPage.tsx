@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowRight,
   Heart,
@@ -6,11 +6,14 @@ import {
   Plus,
   ShieldCheck,
   ShoppingBag,
+  Tag,
   Trash2,
   Truck,
+  X,
 } from 'lucide-react';
 import { SafeImage } from '../components/SafeImage';
 import { useStore } from '../context/StoreContext';
+import { STORE_COUPONS } from '../utils/coupons';
 import { formatINR } from '../utils/format';
 
 export function CartPage() {
@@ -20,6 +23,10 @@ export function CartPage() {
     cartSubtotal,
     cartMrpTotal,
     cartSavings,
+    appliedCoupon,
+    couponDiscount,
+    applyCoupon,
+    removeCoupon,
     deliveryFee,
     orderTotal,
     storeSettings,
@@ -29,6 +36,18 @@ export function CartPage() {
     wishlist,
     navigate,
   } = useStore();
+
+  const [couponInput, setCouponInput] = useState('');
+  const [couponMsg, setCouponMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [applyingCoupon, setApplyingCoupon] = useState(false);
+
+  const handleApplyCoupon = async (code: string) => {
+    setApplyingCoupon(true);
+    const res = await applyCoupon(code);
+    setCouponMsg({ ok: res.ok, text: res.message });
+    if (res.ok) setCouponInput('');
+    setApplyingCoupon(false);
+  };
 
   const amountForFreeShipping = Math.max(
     0,
@@ -225,14 +244,82 @@ export function CartPage() {
             Order Summary
           </h2>
 
+          {/* Promo Coupon Box */}
+          <div className="bg-stone-50 border border-stone-200 rounded-2xl p-3.5 space-y-2.5">
+            <p className="text-xs font-semibold text-[#0E0E10] inline-flex items-center gap-1.5">
+              <Tag className="w-3.5 h-3.5 text-[#9A6F00]" />
+              Apply Coupon Code
+            </p>
+            {appliedCoupon ? (
+              <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-xs">
+                <span className="font-mono font-bold text-emerald-800">
+                  {appliedCoupon} (−{formatINR(couponDiscount)})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    removeCoupon();
+                    setCouponMsg(null);
+                  }}
+                  aria-label="Remove coupon"
+                  className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={couponInput}
+                    onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                    placeholder="e.g., AD10"
+                    aria-label="Coupon code"
+                    className="flex-1 h-9 px-3 rounded-xl border border-stone-300 bg-white text-xs font-mono uppercase focus:outline-none focus:ring-2 focus:ring-[#F5B700]"
+                  />
+                  <button
+                    type="button"
+                    disabled={applyingCoupon || !couponInput.trim()}
+                    onClick={() => handleApplyCoupon(couponInput)}
+                    className="h-9 px-4 rounded-xl bg-[#0E0E10] hover:bg-stone-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                  >
+                    {applyingCoupon ? '...' : 'Apply'}
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {STORE_COUPONS.map((c) => (
+                    <button
+                      key={c.code}
+                      type="button"
+                      onClick={() => handleApplyCoupon(c.code)}
+                      className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md border border-dashed border-stone-300 bg-white hover:border-[#D4A017] text-stone-700 cursor-pointer"
+                    >
+                      {c.code}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            {couponMsg && (
+              <p
+                className={`text-[11px] font-medium ${
+                  couponMsg.ok ? 'text-emerald-700' : 'text-rose-600'
+                }`}
+              >
+                {couponMsg.text}
+              </p>
+            )}
+          </div>
+
           <div className="space-y-3 text-sm tabular-nums">
             <div className="flex justify-between text-stone-600">
               <span>Total M.R.P. ({cartCount} items)</span>
               <span>{formatINR(cartMrpTotal)}</span>
             </div>
             <div className="flex justify-between text-emerald-700 font-medium">
-              <span>AD Nutrition Savings</span>
-              <span>− {formatINR(cartSavings)}</span>
+              <span>Product Discount</span>
+              <span>− {formatINR(Math.max(0, cartMrpTotal - cartSubtotal))}</span>
             </div>
             <div className="flex justify-between text-stone-600">
               <span>Subtotal</span>
@@ -240,6 +327,12 @@ export function CartPage() {
                 {formatINR(cartSubtotal)}
               </span>
             </div>
+            {couponDiscount > 0 && appliedCoupon && (
+              <div className="flex justify-between text-emerald-700 font-semibold">
+                <span>Coupon ({appliedCoupon})</span>
+                <span>− {formatINR(couponDiscount)}</span>
+              </div>
+            )}
             <div className="flex justify-between text-stone-600">
               <span>Delivery Charges</span>
               <span className={deliveryFee === 0 ? 'text-emerald-700 font-semibold' : ''}>

@@ -27,6 +27,8 @@ import {
   StoreSettings,
   UserProfile,
 } from '../types';
+import { evaluateCoupon } from '../utils/coupons';
+import { validateCouponWithServer } from '../services/paymentService';
 
 interface ParsedRoute {
   route: RouteName;
@@ -91,12 +93,16 @@ interface StoreContextValue {
   storeSettings: StoreSettings;
   refreshCatalog: () => Promise<void>;
 
-  // Cart
+  // Cart & Coupons
   cart: CartItem[];
   cartCount: number;
   cartSubtotal: number;
   cartMrpTotal: number;
   cartSavings: number;
+  appliedCoupon: string;
+  couponDiscount: number;
+  applyCoupon: (code: string) => Promise<{ ok: boolean; message: string }>;
+  removeCoupon: () => void;
   deliveryFee: number;
   orderTotal: number;
   addToCart: (product: Product, qty?: number) => void;
@@ -117,6 +123,7 @@ const StoreContext = createContext<StoreContextValue | null>(null);
 
 const CART_STORAGE_KEY = 'ad_nutrition_hub_cart_v1';
 const WISHLIST_STORAGE_KEY = 'ad_nutrition_hub_wishlist_v1';
+const COUPON_STORAGE_KEY = 'ad_nutrition_hub_coupon_v1';
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [parsed, setParsed] = useState<ParsedRoute>(() =>
@@ -155,6 +162,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   });
 
+  const [appliedCoupon, setAppliedCoupon] = useState<string>(() => {
+    try {
+      return localStorage.getItem(COUPON_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const showToast = useCallback((text: string) => {
@@ -183,6 +198,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // ignore
     }
   }, [localWishlist]);
+
+  useEffect(() => {
+    try {
+      if (appliedCoupon) {
+        localStorage.setItem(COUPON_STORAGE_KEY, appliedCoupon);
+      } else {
+        localStorage.removeItem(COUPON_STORAGE_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }, [appliedCoupon]);
 
   // Browser history routing
   useEffect(() => {
@@ -361,6 +388,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const clearCart = useCallback(() => {
     setCart([]);
+    setAppliedCoupon('');
   }, []);
 
   // Wishlist (synced to Firestore profile when logged in, localStorage when guest)
@@ -391,7 +419,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [wishlist, user, profile, showToast],
   );
 
-  // Totals
+  // Totals & Coupons
   const cartCount = useMemo(
     () => cart.reduce((acc, item) => acc + item.quantity, 0),
     [cart],
@@ -404,12 +432,36 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     () => cart.reduce((acc, item) => acc + item.mrp * item.quantity, 0),
     [cart],
   );
-  const cartSavings = Math.max(0, cartMrpTotal - cartSubtotal);
+  const couponEval = useMemo(
+    () => (appliedCoupon ? evaluateCoupon(appliedCoupon, cartSubtotal) : null),
+    [appliedCoupon, cartSubtotal],
+  );
+  const couponDiscount = couponEval?.valid ? couponEval.discountAmount : 0;
+  const cartSavings = Math.max(0, cartMrpTotal - cartSubtotal) + couponDiscount;
   const deliveryFee =
     cart.length === 0 || cartSubtotal >= storeSettings.freeDeliveryThreshold
       ? 0
       : storeSettings.standardDeliveryFee;
-  const orderTotal = cartSubtotal + deliveryFee;
+  const orderTotal =
+    cart.length === 0 ? 0 : Math.max(1, cartSubtotal - couponDiscount + deliveryFee);
+
+  const applyCoupon = useCallback(
+    async (rawCode: string): Promise<{ ok: boolean; message: string }> => {
+      const res = await validateCouponWithServer(rawCode, cartSubtotal);
+      if (res.valid) {
+        setAppliedCoupon(res.code);
+        showToast(res.message);
+        return { ok: true, message: res.message };
+      }
+      return { ok: false, message: res.message };
+    },
+    [cartSubtotal, showToast],
+  );
+
+  const removeCoupon = useCallback(() => {
+    setAppliedCoupon('');
+    showToast('Coupon removed');
+  }, [showToast]);
 
   const value: StoreContextValue = {
     route: parsed.route,
@@ -435,6 +487,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     cartSubtotal,
     cartMrpTotal,
     cartSavings,
+    appliedCoupon: couponEval?.valid ? appliedCoupon : '',
+    couponDiscount,
+    applyCoupon,
+    removeCoupon,
     deliveryFee,
     orderTotal,
     addToCart,

@@ -75,26 +75,26 @@ export function Header() {
 
       {/* Primary Obsidian Header */}
       <header className="sticky top-0 z-40 bg-[#0E0E10] text-white border-b border-white/10">
-        <div className="max-w-[1380px] mx-auto px-4 lg:px-6 h-14 md:h-16 flex items-center justify-between gap-4 lg:gap-8">
+        <div className="max-w-[1380px] mx-auto px-3 sm:px-4 lg:px-6 h-14 md:h-16 flex items-center justify-between gap-2 sm:gap-4 lg:gap-8">
           {/* Zone 1: Brand Wordmark */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => setMenuOpen(true)}
               aria-label="Open store menu"
-              className="lg:hidden w-10 h-10 -ml-2 rounded-lg flex items-center justify-center text-stone-200 hover:bg-white/10 transition-colors"
+              className="lg:hidden w-9 h-9 -ml-1 rounded-lg flex items-center justify-center text-stone-200 hover:bg-white/10 transition-colors shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
             <button
               type="button"
               onClick={() => navigate('/')}
-              className="flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer group"
+              className="flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer group"
             >
-              <span className="w-8 h-8 rounded-lg bg-[#F5B700] text-[#0E0E10] font-display font-extrabold text-sm flex items-center justify-center tracking-tight">
+              <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-[#F5B700] text-[#0E0E10] font-display font-extrabold text-xs sm:text-sm flex items-center justify-center tracking-tight shrink-0">
                 AD
               </span>
-              <span className="font-display font-bold text-base md:text-lg tracking-tight text-white group-hover:text-[#F5B700] transition-colors">
+              <span className="font-display font-bold text-[13px] sm:text-base md:text-lg tracking-tight text-white group-hover:text-[#F5B700] transition-colors">
                 AD NUTRITION HUB
               </span>
             </button>
@@ -226,12 +226,12 @@ export function Header() {
               )}
             </nav>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => navigate('/account')}
                 aria-label="My Account"
-                className="h-10 px-3 rounded-xl hover:bg-white/10 flex items-center gap-2 text-sm font-medium text-stone-200 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-9 sm:h-10 px-2 sm:px-3 rounded-xl hover:bg-white/10 flex items-center gap-1.5 sm:gap-2 text-sm font-medium text-stone-200 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <User className="w-4 h-4" />
                 <span className="hidden sm:inline max-w-[90px] truncate">
@@ -243,7 +243,7 @@ export function Header() {
                 type="button"
                 onClick={() => navigate('/cart')}
                 aria-label="Shopping Cart"
-                className="relative h-10 px-3.5 rounded-xl bg-[#F5B700] hover:bg-[#E0A700] text-[#0E0E10] flex items-center gap-2 text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
+                className="relative h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl bg-[#F5B700] hover:bg-[#E0A700] text-[#0E0E10] flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
               >
                 <ShoppingCart className="w-4 h-4" strokeWidth={2.2} />
                 <span>{cartCount}</span>
@@ -254,13 +254,20 @@ export function Header() {
       </header>
 
       {/* Mobile Non-Sticky Amazon-Style Search Bar (keeps mobile sticky <= 15% of viewport!) */}
-      <div className="md:hidden bg-[#0E0E10] px-4 pb-3 pt-1">
+      <div className="md:hidden bg-[#0E0E10] px-4 pb-3 pt-1 relative z-30">
         <form onSubmit={handleSearchSubmit} className="relative flex items-center">
           <Search className="w-4 h-4 text-stone-500 absolute left-3.5 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onFocus={() => {
+              if (blurTimer.current) window.clearTimeout(blurTimer.current);
+              setSearchFocused(true);
+            }}
+            onBlur={() => {
+              blurTimer.current = window.setTimeout(() => setSearchFocused(false), 180);
+            }}
             placeholder="Search AD Nutrition Hub..."
             aria-label="Search supplements"
             className="w-full h-11 pl-10 pr-20 rounded-full bg-white text-[#0E0E10] placeholder:text-stone-400 text-sm focus:outline-none focus:ring-2 focus:ring-[#F5B700]"
@@ -272,6 +279,35 @@ export function Header() {
             Search
           </button>
         </form>
+        {searchFocused && suggestions.length > 0 && (
+          <div className="absolute left-4 right-4 top-13 bg-white text-[#0E0E10] rounded-2xl border border-stone-200 shadow-xl overflow-hidden z-50">
+            {suggestions.map((item) => (
+              <button
+                key={`mob-${item.id}`}
+                type="button"
+                onMouseDown={() => {
+                  setSearchFocused(false);
+                  navigate(`/product/${item.slug}`);
+                }}
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 hover:bg-stone-50 text-left border-b border-stone-100 last:border-b-0"
+              >
+                <SafeImage
+                  src={item.images[0]}
+                  alt={item.name}
+                  className="w-9 h-9 rounded-lg object-contain bg-[#F3F3F1] p-1 shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-[#0E0E10] truncate">
+                    {item.name}
+                  </p>
+                  <p className="text-[11px] text-stone-500 tabular-nums">
+                    {item.category} · <strong className="text-[#0E0E10]">{formatINR(item.price)}</strong>
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Category Quick-Scroll Bar (Non-sticky, Amazon-style instant department browsing) */}

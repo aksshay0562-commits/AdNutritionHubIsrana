@@ -5,6 +5,24 @@ export function formatINR(amount: number): string {
   return `₹${safe.toLocaleString('en-IN')}`;
 }
 
+export function assetUrl(src?: string): string {
+  if (!src) return '';
+  if (
+    src.startsWith('http://') ||
+    src.startsWith('https://') ||
+    src.startsWith('data:') ||
+    src.startsWith('blob:')
+  ) {
+    return src;
+  }
+  const base = import.meta.env.BASE_URL || '/';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  if (src.startsWith('/')) {
+    return `${normalizedBase}${src.slice(1)}`;
+  }
+  return src;
+}
+
 export function slugify(text: string): string {
   return text
     .toLowerCase()

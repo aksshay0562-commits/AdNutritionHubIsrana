@@ -16,23 +16,28 @@ import {
   FolderKanban,
   Package,
   Plus,
+  Printer,
   RefreshCw,
+  Search,
   Settings,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   Trash2,
   TrendingUp,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
+import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
 import { SafeImage } from '../components/SafeImage';
 import { useStore } from '../context/StoreContext';
 import {
+  BRAND_INFO,
   STUDIO_IMAGES,
   STUDIO_IMAGE_OPTIONS,
 } from '../data/catalog';
-import { ADMIN_EMAIL } from '../firebase';
+import { ADMIN_EMAIL, storage } from '../firebase';
 import {
   deleteCategoryAdmin,
   deleteProductAdmin,
@@ -48,6 +53,7 @@ import {
   upsertCategory,
   upsertProduct,
 } from '../services/firestoreService';
+import { fetchPaymentGatewayConfig, PaymentGatewayConfig } from '../services/paymentService';
 import {
   Category,
   Enquiry,
@@ -129,7 +135,15 @@ export function AdminPage() {
   const [nutritionText, setNutritionText] = useState('');
   const [benefitsText, setBenefitsText] = useState('');
   const [customImageUrl, setCustomImageUrl] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadError, setUploadError] = useState('');
   const [savingProduct, setSavingProduct] = useState(false);
+
+  // Admin filters
+  const [productSearch, setProductSearch] = useState('');
+  const [productCategoryFilter, setProductCategoryFilter] = useState('All');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'All' | OrderStatus>('All');
+  const [gatewayConfig, setGatewayConfig] = useState<PaymentGatewayConfig | null>(null);
 
   // Category editor state
   const [catName, setCatName] = useState('');
@@ -155,6 +169,10 @@ export function AdminPage() {
   const [upiId, setUpiId] = useState(storeSettings.upiId);
   const [promoHeadline, setPromoHeadline] = useState(storeSettings.promoHeadline);
   const [savingSettings, setSavingSettings] = useState(false);
+
+  useEffect(() => {
+    fetchPaymentGatewayConfig().then(setGatewayConfig);
+  }, []);
 
   useEffect(() => {
     setCodEnabled(storeSettings.codEnabled);
@@ -251,6 +269,26 @@ export function AdminPage() {
       inventoryChartData,
     };
   }, [orders, adminProducts]);
+
+  // Filtered admin views
+  const filteredAdminProducts = useMemo(() => {
+    const q = productSearch.trim().toLowerCase();
+    return adminProducts.filter((p) => {
+      if (productCategoryFilter !== 'All' && p.category !== productCategoryFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = `${p.name} ${p.brand} ${p.category} ${p.shortTag}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [adminProducts, productSearch, productCategoryFilter]);
+
+  const filteredAdminOrders = useMemo(() => {
+    if (orderStatusFilter === 'All') return orders;
+    return orders.filter((o) => o.status === orderStatusFilter);
+  }, [orders, orderStatusFilter]);
 
   // Gate non-admin access
   if (!authReady) {
@@ -466,6 +504,81 @@ export function AdminPage() {
     }
   };
 
+  const handleProductImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadError('');
+    if (!file.type.startsWith('image/')) {
+      setUploadError('Please select a valid image file (JPG, PNG, or WebP).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setUploadError('Image must be 5 MB or smaller.');
+      return;
+    }
+    setUploadingImage(true);
+    try {
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const fileRef = storageRef(storage, `products/${Date.now()}_${safeName}`);
+      await uploadBytes(fileRef, file, { contentType: file.type });
+      const downloadUrl = await getDownloadURL(fileRef);
+      setProductDraft((prev) => ({
+        ...prev,
+        images: [downloadUrl, ...prev.images].slice(0, 6),
+      }));
+      showToast('Image uploaded to Firebase Storage!');
+    } catch (err) {
+      console.error('Image upload error:', err);
+      setUploadError(
+        'Firebase Storage upload failed. Check that Storage is enabled with admin write rules, or paste a direct image URL below.',
+      );
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const printOrderInvoice = (order: Order) => {
+    const win = window.open('', '_blank', 'width=820,height=900');
+    if (!win) {
+      showToast('Popup blocked — allow popups to print invoices.');
+      return;
+    }
+    const escapeHtml = (s: string) =>
+      String(s || '').replace(/[&<>"']/g, (ch) =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] || ch),
+      );
+    const itemsRows = order.items
+      .map(
+        (it) => `<tr>
+          <td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">${escapeHtml(it.name)}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;text-align:center;">${it.quantity}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;text-align:right;">${formatINR(it.price)}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;text-align:right;font-weight:600;">${formatINR(it.price * it.quantity)}</td>
+        </tr>`,
+      )
+      .join('');
+    win.document.write(`<!doctype html><html><head><title>Invoice ${escapeHtml(order.orderNumber)}</title>
+      <style>body{font-family:Arial,sans-serif;color:#111;margin:32px;line-height:1.45}h1{margin:0;font-size:22px}.muted{color:#555;font-size:12px}table{width:100%;border-collapse:collapse;margin-top:20px;font-size:13px}th{background:#f4f4f5;text-align:left;padding:8px 10px;border-bottom:2px solid #111}</style>
+      </head><body>
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #111;padding-bottom:14px;">
+        <div><h1>${BRAND_INFO.name}</h1><p class="muted">${BRAND_INFO.location}<br/>WhatsApp: ${BRAND_INFO.whatsappPrimaryDisplay} / ${BRAND_INFO.whatsappSecondaryDisplay}<br/>${BRAND_INFO.fssaiLicense}</p></div>
+        <div style="text-align:right;"><strong>TAX INVOICE / PACKING SLIP</strong><p class="muted">Order: ${escapeHtml(order.orderNumber)}<br/>Date: ${formatOrderDate(order.createdAt)}<br/>Payment: ${escapeHtml(order.paymentMethod)} (${escapeHtml(order.paymentStatus)})</p></div>
+      </div>
+      <div style="margin-top:18px;font-size:13px;"><strong>Ship To:</strong><br/>${escapeHtml(order.customerName)}<br/>${escapeHtml(order.shippingAddress)}<br/>${escapeHtml(order.city)}, ${escapeHtml(order.state)} — ${escapeHtml(order.pincode)}<br/>Phone: ${escapeHtml(order.customerPhone)}</div>
+      <table><thead><tr><th>Product</th><th style="text-align:center;">Qty</th><th style="text-align:right;">Unit Price</th><th style="text-align:right;">Amount</th></tr></thead><tbody>${itemsRows}</tbody></table>
+      <div style="margin-top:18px;margin-left:auto;max-width:260px;font-size:13px;">
+        <div style="display:flex;justify-content:space-between;padding:4px 0;"><span>Subtotal</span><span>${formatINR(order.subtotal)}</span></div>
+        <div style="display:flex;justify-content:space-between;padding:4px 0;"><span>Total Savings</span><span>− ${formatINR(order.discountAmount)}</span></div>
+        <div style="display:flex;justify-content:space-between;padding:4px 0;"><span>Delivery</span><span>${order.deliveryFee === 0 ? 'FREE' : formatINR(order.deliveryFee)}</span></div>
+        <div style="display:flex;justify-content:space-between;padding:8px 0;border-top:2px solid #111;font-size:16px;font-weight:700;"><span>Grand Total</span><span>${formatINR(order.totalAmount)}</span></div>
+      </div>
+      <p class="muted" style="margin-top:28px;border-top:1px solid #e5e7eb;padding-top:10px;">Prices inclusive of applicable GST. Thank you for choosing authentic supplements from AD NUTRITION HUB, Israna.</p>
+      <script>window.onload=function(){window.print();}</script>
+      </body></html>`);
+    win.document.close();
+  };
+
   const exportOrdersCsv = () => {
     const headers = [
       'Order Number',
@@ -671,7 +784,32 @@ export function AdminPage() {
 
       {/* TAB 2: Products Manager */}
       {tab === 'products' && (
-        <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden">
+        <div className="space-y-3.5">
+          <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={productSearch}
+                onChange={(e) => setProductSearch(e.target.value)}
+                placeholder="Search products by name, brand, or size..."
+                className="w-full h-10 pl-10 pr-3.5 rounded-xl border border-stone-300 bg-white text-sm"
+              />
+            </div>
+            <select
+              value={productCategoryFilter}
+              onChange={(e) => setProductCategoryFilter(e.target.value)}
+              className="h-10 px-3.5 rounded-xl border border-stone-300 bg-white text-sm font-medium"
+            >
+              <option value="All">All Categories ({adminProducts.length})</option>
+              {Array.from(new Set(adminProducts.map((p) => p.category))).map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-stone-50 border-b border-stone-200 text-xs uppercase text-stone-500">
@@ -684,7 +822,7 @@ export function AdminPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100 tabular-nums">
-                {adminProducts.map((prod) => (
+                {filteredAdminProducts.map((prod) => (
                   <tr key={prod.id} className="hover:bg-stone-50/70">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3 min-w-[240px]">
@@ -767,6 +905,7 @@ export function AdminPage() {
               </tbody>
             </table>
           </div>
+        </div>
         </div>
       )}
 
@@ -914,12 +1053,32 @@ export function AdminPage() {
       {/* TAB 4: Orders Manager */}
       {tab === 'orders' && (
         <div className="space-y-4">
-          {orders.length === 0 ? (
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            {(['All', 'Placed', 'Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled'] as const).map(
+              (st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setOrderStatusFilter(st)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border cursor-pointer ${
+                    orderStatusFilter === st
+                      ? 'bg-[#0E0E10] text-white border-[#0E0E10]'
+                      : 'bg-white text-stone-600 border-stone-200 hover:border-stone-300'
+                  }`}
+                >
+                  {st}
+                </button>
+              ),
+            )}
+          </div>
+          {filteredAdminOrders.length === 0 ? (
             <div className="bg-white border border-stone-200 rounded-2xl p-8 text-center text-sm text-stone-500">
-              No customer orders yet. Place a test order from Checkout to test fulfillment workflows!
+              {orders.length === 0
+                ? 'No customer orders yet. Place a test order from Checkout to test fulfillment workflows!'
+                : `No orders with status "${orderStatusFilter}".`}
             </div>
           ) : (
-            orders.map((order) => {
+            filteredAdminOrders.map((order) => {
               const edit = orderEdits[order.id] || {
                 status: order.status,
                 paymentStatus: order.paymentStatus,
@@ -943,13 +1102,21 @@ export function AdminPage() {
                         {order.shippingAddress}
                       </p>
                     </div>
-                    <div className="text-right tabular-nums">
+                    <div className="text-right tabular-nums space-y-1.5">
                       <p className="font-bold text-base text-[#0E0E10]">
                         {formatINR(order.totalAmount)}
                       </p>
                       <p className="text-xs text-stone-500">
                         {order.paymentMethod} · {formatOrderDate(order.createdAt)}
                       </p>
+                      <button
+                        type="button"
+                        onClick={() => printOrderInvoice(order)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-[#0E0E10] cursor-pointer"
+                      >
+                        <Printer className="w-3 h-3" />
+                        Print Invoice
+                      </button>
                     </div>
                   </div>
 
@@ -1211,18 +1378,34 @@ export function AdminPage() {
           </form>
 
           <div className="lg:col-span-6 bg-white border border-stone-200 rounded-2xl p-6 space-y-4 text-sm text-stone-600">
-            <h2 className="font-display font-bold text-lg text-[#0E0E10]">
-              Indian Payment Gateway & Production Checklist
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display font-bold text-lg text-[#0E0E10]">
+                Indian Payment Gateway & Production Checklist
+              </h2>
+              <span
+                className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
+                  gatewayConfig?.razorpayConfigured
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-amber-50 text-amber-800'
+                }`}
+              >
+                {gatewayConfig?.razorpayConfigured
+                  ? 'Razorpay LIVE'
+                  : 'Direct UPI / COD Mode'}
+              </span>
+            </div>
             <ol className="list-decimal list-inside space-y-2.5 leading-relaxed">
               <li>
                 <strong className="text-[#0E0E10]">Admin Access:</strong> Your verified Google account (<code>{ADMIN_EMAIL}</code>) is automatically authorized as Store Administrator in Firestore Security Rules.
               </li>
               <li>
-                <strong className="text-[#0E0E10]">Razorpay / Cashfree Live UPI & Cards:</strong> Create a merchant account on Razorpay or Cashfree India, generate your Live Key ID & Key Secret, and store the Key Secret on your Express/Cloud Run backend environment variables to verify HMAC payment signatures before setting <code>paymentStatus: &quot;Paid&quot;</code>.
+                <strong className="text-[#0E0E10]">Razorpay Live UPI, Cards & NetBanking:</strong> Set <code>RAZORPAY_KEY_ID</code>, <code>RAZORPAY_KEY_SECRET</code>, and optional <code>RAZORPAY_WEBHOOK_SECRET</code> in your Express/Cloud Run backend environment. Checkout automatically switches to live Razorpay modal with server-side HMAC-SHA256 signature verification.
               </li>
               <li>
-                <strong className="text-[#0E0E10]">Courier Shipments (Shiprocket / Delhivery):</strong> Copy the AWB tracking number from Shiprocket into the Orders tab above so customers see live tracking updates inside <strong>My Orders</strong>.
+                <strong className="text-[#0E0E10]">Courier Shipments (Shiprocket / Delhivery):</strong> Copy the AWB tracking number into the Orders tab and click <strong>Print Invoice</strong> for your packing slip.
+              </li>
+              <li>
+                <strong className="text-[#0E0E10]">Active Store Coupons:</strong> <code>AD10</code> (10% off ₹999+, max ₹500), <code>ISRANA100</code> (₹100 off ₹999+), <code>FIRST200</code> (₹200 off ₹1,999+).
               </li>
             </ol>
           </div>
@@ -1398,11 +1581,84 @@ export function AdminPage() {
                   />
                 </div>
 
-                {/* Product Image Selector & Custom URL */}
-                <div className="sm:col-span-2 space-y-2">
-                  <label className="block text-xs font-semibold text-stone-600">
-                    Product Images (Pick Studio Image or Add Image URL)
-                  </label>
+                {/* Product Image Upload, Previews & Custom URL */}
+                <div className="sm:col-span-2 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-stone-600">
+                      Product Images ({productDraft.images.length}/6)
+                    </label>
+                    <label className="h-9 px-3.5 rounded-xl bg-[#0E0E10] hover:bg-stone-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5 text-[#F5B700]" />
+                      <span>{uploadingImage ? 'Uploading...' : 'Upload Image File'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingImage}
+                        onChange={handleProductImageUpload}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+
+                  {uploadError && (
+                    <p className="text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                      {uploadError}
+                    </p>
+                  )}
+
+                  {/* Active Image Previews */}
+                  {productDraft.images.length > 0 && (
+                    <div className="flex flex-wrap gap-2.5">
+                      {productDraft.images.map((imgUrl, idx) => (
+                        <div
+                          key={`${imgUrl}-${idx}`}
+                          className={`relative w-20 h-20 rounded-xl bg-[#F3F3F1] p-1 border-2 overflow-hidden ${
+                            idx === 0 ? 'border-[#0E0E10]' : 'border-stone-200'
+                          }`}
+                        >
+                          <SafeImage
+                            src={imgUrl}
+                            alt={`Preview ${idx + 1}`}
+                            className="w-full h-full object-contain mix-blend-multiply"
+                          />
+                          {idx === 0 ? (
+                            <span className="absolute bottom-0 left-0 right-0 bg-[#0E0E10]/85 text-[#F5B700] text-[9px] font-bold text-center py-0.5">
+                              Primary
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setProductDraft((prev) => ({
+                                  ...prev,
+                                  images: [imgUrl, ...prev.images.filter((u) => u !== imgUrl)],
+                                }))
+                              }
+                              className="absolute bottom-0 left-0 right-0 bg-white/90 text-[#0E0E10] text-[9px] font-semibold text-center py-0.5 cursor-pointer hover:bg-white"
+                            >
+                              Make Primary
+                            </button>
+                          )}
+                          {productDraft.images.length > 1 && (
+                            <button
+                              type="button"
+                              aria-label="Remove image"
+                              onClick={() =>
+                                setProductDraft((prev) => ({
+                                  ...prev,
+                                  images: prev.images.filter((_, i) => i !== idx),
+                                }))
+                              }
+                              className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-white/95 border border-stone-200 text-rose-600 flex items-center justify-center cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap gap-2">
                     {STUDIO_IMAGE_OPTIONS.map((opt) => {
                       const active = productDraft.images.includes(opt.url);

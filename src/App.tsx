@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
@@ -21,9 +21,32 @@ import {
 import { OrdersPage } from './pages/OrdersPage';
 import { ProductDetailPage } from './pages/ProductDetailPage';
 import { ProductsPage } from './pages/ProductsPage';
+import { updateDocumentSeo } from './utils/seo';
 
 function StoreRouter() {
   const { route, routeParam, toast } = useStore();
+
+  useEffect(() => {
+    const titleMap: Record<string, string | undefined> = {
+      home: undefined,
+      products: 'All Supplements & Nutrition',
+      categories: 'Supplement Categories',
+      category: routeParam ? routeParam.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : 'Category',
+      cart: 'Shopping Cart',
+      checkout: 'Secure Checkout',
+      account: 'My Account & Wishlist',
+      orders: 'My Orders & Tracking',
+      admin: 'Admin Dashboard',
+      about: 'About Us — Israna, Haryana',
+      contact: 'Contact Us & WhatsApp Support',
+      privacy: 'Privacy Policy',
+      terms: 'Terms & Conditions',
+      returns: 'Return & Refund Policy',
+    };
+    if (route !== 'product') {
+      updateDocumentSeo(titleMap[route]);
+    }
+  }, [route, routeParam]);
 
   const renderPage = () => {
     switch (route) {

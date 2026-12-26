@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /account
+Disallow: /cart
+Disallow: /checkout
+Disallow: /orders
+
+Sitemap: https://ad-nutrition-hub-israna.ai.studio/sitemap.xml

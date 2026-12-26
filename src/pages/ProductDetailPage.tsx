@@ -6,6 +6,7 @@ import {
   MessageCircle,
   Minus,
   Plus,
+  Share2,
   ShieldCheck,
   Star,
   Truck,
@@ -25,6 +26,7 @@ import {
   formatINR,
   formatOrderDate,
 } from '../utils/format';
+import { updateDocumentSeo } from '../utils/seo';
 
 export function ProductDetailPage({ slug }: { slug?: string }) {
   const {
@@ -41,7 +43,7 @@ export function ProductDetailPage({ slug }: { slug?: string }) {
 
   const product = useMemo(
     () =>
-      products.find((p) => p.slug === slug || p.id === slug) || products[0],
+      slug ? products.find((p) => p.slug === slug || p.id === slug) || null : null,
     [products, slug],
   );
 
@@ -60,6 +62,9 @@ export function ProductDetailPage({ slug }: { slug?: string }) {
   useEffect(() => {
     setSelectedImageIdx(0);
     setQuantity(1);
+    if (product) {
+      updateDocumentSeo(product.name, product.description.slice(0, 155));
+    }
   }, [product?.id]);
 
   useEffect(() => {
@@ -81,14 +86,17 @@ export function ProductDetailPage({ slug }: { slug?: string }) {
 
   if (!product) {
     return (
-      <main className="max-w-[1380px] mx-auto px-4 lg:px-6 py-16 text-center">
-        <p className="font-display font-bold text-2xl">Product not found</p>
+      <main className="max-w-[1380px] mx-auto px-4 lg:px-6 py-16 text-center space-y-4">
+        <p className="font-display font-bold text-2xl text-[#0E0E10]">Product not found</p>
+        <p className="text-sm text-stone-600">
+          This supplement link may have changed or the item is no longer listed.
+        </p>
         <button
           type="button"
           onClick={() => navigate('/products')}
-          className="mt-4 h-11 px-6 rounded-full bg-[#0E0E10] text-white text-sm font-semibold"
+          className="mt-2 h-11 px-6 rounded-full bg-[#0E0E10] text-white text-sm font-semibold cursor-pointer"
         >
-          Back to Shop
+          Back to All Products
         </button>
       </main>
     );
@@ -96,10 +104,18 @@ export function ProductDetailPage({ slug }: { slug?: string }) {
 
   const isWishlisted = wishlist.includes(product.id);
   const savings = Math.max(0, product.mrp - product.price);
+  const extraLiveReviews = reviews.filter((r) => !r.id.startsWith('rev_seed_')).length;
   const related = products
     .filter((p) => p.id !== product.id && p.category === product.category)
     .concat(products.filter((p) => p.id !== product.id && p.category !== product.category))
     .slice(0, 4);
+
+  const handleShare = () => {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(window.location.href).catch(() => {});
+    }
+    showToast('Product link copied!');
+  };
 
   const handleBuyNow = () => {
     addToCart(product, quantity);
@@ -196,6 +212,14 @@ export function ProductDetailPage({ slug }: { slug?: string }) {
             />
             <button
               type="button"
+              onClick={handleShare}
+              aria-label="Share product link"
+              className="absolute top-4 left-4 w-11 h-11 rounded-full bg-white border border-stone-200 flex items-center justify-center hover:bg-stone-50 transition-colors cursor-pointer"
+            >
+              <Share2 className="w-4 h-4 text-stone-700" />
+            </button>
+            <button
+              type="button"
               onClick={() => toggleWishlist(product.id)}
               aria-label={isWishlisted ? 'Remove from wishlist' : 'Save to wishlist'}
               className="absolute top-4 right-4 w-11 h-11 rounded-full bg-white border border-stone-200 flex items-center justify-center hover:bg-stone-50 transition-colors cursor-pointer"
@@ -252,7 +276,7 @@ export function ProductDetailPage({ slug }: { slug?: string }) {
             <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
               <StarRating
                 rating={product.rating}
-                reviewCount={product.reviewCount + reviews.length}
+                reviewCount={product.reviewCount + extraLiveReviews}
                 size="md"
               />
               <span className="text-xs text-stone-500">· {product.boughtLabel}</span>
